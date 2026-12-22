@@ -32,11 +32,9 @@ public class Teleop extends LinearOpMode {
 
         if (opModeIsActive()) {
             robot.startSpinTake();
-            //robot.startSideMotor();
         }
 
         while (opModeIsActive()) {
-
             robotwheels.manuallyDriveRobot(
                     gamepad1.left_stick_x,
                     gamepad1.left_stick_y,
@@ -61,13 +59,13 @@ public class Teleop extends LinearOpMode {
     private void toggleShooterDistance() {
         switch (shooterState) {
             case 0:
-                robot.setShooterPower(0.4);
+                robot.setShooterPower(0,0.4);
                 shooterDistance = "Near";
                 shooterState = 1;
                 break;
 
             case 1:
-                robot.setShooterPower(0.65);
+                robot.setShooterPower(0,0.65);
                 shooterDistance = "Far";
                 shooterState = 0;
                 break;

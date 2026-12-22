@@ -1,77 +1,56 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-// TODO The whole teleop
+import org.firstinspires.ftc.teamcode.teamPedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.teamPedroPathing.TeamPoses;
+import org.lhssa.ftc.teamcode.pedroPathing.AllianceColor;
+import org.lhssa.ftc.teamcode.pedroPathing.PedroTeleopData;
 
-@TeleOp(name = "Pedro Path Teleop")
+@TeleOp(name = "BioBuzz Teleop")
 public class BioBuzzTeleOp extends LinearOpMode {
-
-    private Pose parkPose;
     private Follower follower;
-
-    private Pose launchPose;
-    private Pose defaultStartingPose;
-    private int shooterState = 0;
-    private String shooterDistance = "None";
+    private StartingLocation startingLocation;
     private RobotHardware robot;
-    private AllianceColor allianceColor;
-
 
     @Override
     public void runOpMode() throws InterruptedException {
         robot = new RobotHardware(this);
+        follower = Constants.create(hardwareMap);
 
-        PedroPathConfiguration pedroPathConfiguration = new PedroPathConfiguration(this);
+        PedroTeleopData.allianceColor = AllianceColor.BLUE;
+        startingLocation = StartingLocation.BACK;
 
-        allianceColor = PedroTeleopData.allianceColor == null ? AllianceColor.BLUE :
-            PedroTeleopData.allianceColor;
         initSetup();
 
-        follower = pedroPathConfiguration.getFollower();
-        setPoses(allianceColor);
+        Pose startPose = (startingLocation == StartingLocation.BACK)
+                ? TeamPoses.startBackPose : TeamPoses.startFrontPose;
 
-        Pose startPose = PedroTeleopData.startingPose == null ? defaultStartingPose :
-                PedroTeleopData.startingPose;
-        follower.setStartingPose(startPose);
-        telemetry.addLine("Starting Pose:");
-        telemetry.addData("x", startPose.getX());
-        telemetry.addData("y", startPose.getY());
-        telemetry.addData("heading", Math.toDegrees(startPose.getHeading()));
-        telemetry.addData("SpinTake", robot.getIsSpinTakeRunning() ? "Running" : "Stopped");
-        telemetry.update();
-
-        follower.startTeleOpDrive(); //This calls update() as well.
+        follower.setPose(startPose);
 
         waitForStart();
-
-        /*if (opModeIsActive()) {
-            robot.startSideMotor();
-        }*/
 
         /*
          * The follower can be either in startTeleOpDrive() or followPath().
          */
         while (opModeIsActive()) {
             follower.update();
+            telemetry.addData("SpinTake", (robot.getSpinTakeState() == 0) ? "OFF" : "ON");
+            telemetry.addData("Pollen Mollie", (robot.getBlockState(0) == 1) ? "Blocking" : "Shooting");
+            telemetry.addData("Nectar Mollie", (robot.getBlockState(1) == 1) ? "Blocking" : "Shooting");
+            telemetry.addData("Pollen Shooter Power", robot.getShooterPower(0));
+            telemetry.addData("Nectar Shooter Power", robot.getShooterPower(1));
+            telemetry.addData("Pos", follower.pose().toString());
 
-            //Call setTeleOpDrive() as long as isTeleopDrive().
-            if (follower.isTeleopDrive()) {
-                follower.setTeleOpDrive(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x, true);
-            }
-            /*
-             * If not isTeleopDrive(), then we might still be following a Path.
-             * If that Path is complete (not isBusy()), do whatever we went there to do,
-             * then re-startTeleOpDrive().
-             */
-            else if (!follower.isBusy()) {
-                //shootBalls();
-                follower.startTeleOpDrive();
+            telemetry.update();
+
+            if (!follower.isBusy()) {
+                follower.manual(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x);
             }
 
             /*
@@ -79,33 +58,63 @@ public class BioBuzzTeleOp extends LinearOpMode {
              * If whatever Path we might already have been on is complete (not isBusy()),
              * followPath() the path fromHereToLaunch().
              */
-            if (gamepad1.aWasPressed()) {
-                if (follower.isBusy()) {
-                    follower.startTeleOpDrive();
-                }
-                else {
-                    follower.followPath(fromHereToLaunch());
-                }
+            if (gamepad1.a) {
+                toggleFollowPath(fromHeretoLaunch());
+
+                sleep(500); // debounce
+            }
+
+            if (gamepad1.dpad_up) {
+                robot.incShooterPower(0);
+                sleep(500); // debounce
+            }
+
+            if (gamepad1.dpad_down) {
+                robot.decShooterPower(0);
+                sleep(500); // debounce
+            }
+
+            if (gamepad1.dpad_left) {
+                robot.decShooterPower(1);
+                sleep(500); // debounce
+            }
+
+            if (gamepad1.dpad_right) {
+                robot.incShooterPower(1);
+                sleep(500); // debounce
             }
 
             if (gamepad1.x) {
-                toggleShooterDistance();
+                robot.toggleBlocker(0);
                 sleep(500); // debounce
             }
 
-            /*if (gamepad1.yWasPressed()) {
-                robot.setTopConveyPower(1);
-            } else if (gamepad1.yWasReleased()){
-                robot.setTopConveyPower(0);
-            }*/
+            if (gamepad1.y) {
+                robot.toggleBlocker(1);
+                sleep(500); // debounce
+            }
+
+            // Toggle shooter on
+            if (gamepad1.leftTriggerWasPressed()) {
+                robot.runShooter(0);
+                sleep(500); // debounce
+            } else if (gamepad1.leftTriggerWasReleased()) {
+                robot.stopShooter(0);
+            }
+
+            if (gamepad1.rightTriggerWasPressed()) {
+                robot.runShooter(1);
+                sleep(500); // debounce
+            } else if (gamepad1.rightTriggerWasReleased()) {
+                robot.stopShooter(1);
+            }
 
             // Toggle the spin take motor
-            if (gamepad1.right_bumper) {
-                if (!robot.getIsSpinTakeRunning()) robot.startSpinTake();
-
-                else robot.stopSpinTake();
-
+            if (gamepad1.rightBumperWasPressed()) {
+                robot.startSpinTake();
                 sleep(500); // debounce
+            } else if (gamepad1.rightBumperWasReleased()) {
+                robot.stopSpinTake();
             }
         }
     }
@@ -116,43 +125,33 @@ public class BioBuzzTeleOp extends LinearOpMode {
      *
      * @return PathChain
      */
-    private PathChain fromHereToLaunch() {
-        Pose herePose = follower.getPose();
 
-        return follower.pathBuilder()
-                .addPath(new BezierLine(herePose, launchPose))
-                .setLinearHeadingInterpolation(herePose.getHeading(), launchPose.getHeading())
-                .build();
+    private Path fromHeretoLaunch() {
+        Pose currentPose = follower.pose();
+
+        return Paths.line(currentPose, TeamPoses.startBackPose).linear(currentPose, TeamPoses.startBackPose);
     }
 
-    private void toggleShooterDistance() {
-        switch (shooterState) {
-            case 0:
-                robot.setShooterPower(0.40);
-                shooterDistance = "Near";
-                shooterState = 1;
-                break;
-
-            case 1:
-                robot.setShooterPower(0.50);
-                shooterDistance = "Far";
-                shooterState = 0;
-                break;
+    private void toggleFollowPath(Path path) {
+        if (!follower.isBusy()) {
+            follower.follow(path);
         }
 
-        telemetry.addData("Shooter Distance", shooterDistance);
+        else {
+            follower.hold(follower.pose());
+        }
     }
 
     private void initSetup() {
         while (opModeInInit()) {
-            telemetry.addLine("Press Right Bumper to toggle between Red and Blue alliance.");
-            telemetry.addData(allianceColor.toString(), " currently selected");
+            telemetry.addLine("Press Right Trigger to toggle between Red and Blue alliance.");
+            telemetry.addData(PedroTeleopData.allianceColor.toString(), " currently selected");
+            telemetry.addLine("Press Left Trigger to toggle between Front and Back.");
+            telemetry.addData(startingLocation.toString(), " currently selected");
             telemetry.update();
-            allianceColor = AllianceColor.INSTANCE.toggleColor(gamepad1.rightBumperWasPressed(), allianceColor);
+
+            PedroTeleopData.allianceColor = AllianceColor.INSTANCE.toggleColor(gamepad1.rightTriggerWasPressed(), PedroTeleopData.allianceColor);
+            startingLocation = StartingLocation.INSTANCE.toggleLocation(gamepad1.leftTriggerWasPressed());
         }
-    }
-
-    private void setPoses(AllianceColor allianceColor) {
-
     }
 }

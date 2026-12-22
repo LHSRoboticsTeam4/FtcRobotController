@@ -1,124 +1,170 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.pedropathing.utils.Timer;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
+import org.firstinspires.ftc.teamcode.teamPedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.teamPedroPathing.TeamPoses;
 import org.lhssa.ftc.teamcode.pedroPathing.AllianceColor;
+import org.lhssa.ftc.teamcode.pedroPathing.HeadingInterpolationType;
 import org.lhssa.ftc.teamcode.pedroPathing.PedroMotion;
 import org.lhssa.ftc.teamcode.pedroPathing.PedroPathData;
 import org.lhssa.ftc.teamcode.pedroPathing.PedroPather;
+import org.lhssa.ftc.teamcode.pedroPathing.PedroTeleopData;
 
 @Autonomous(name = "BioBuzz Auto")
 public class BioBuzzAuto extends LinearOpMode {
-
-    private AllianceColor allianceColor;
+    private RobotHardware robot;
+    private StartingLocation startingLocation;
     private int currentStep = 0;
     private Follower follower;
     private PedroPather pedroPather;
     private PedroMotion pedroMotion;
+    private Pose startPose;
+    private Limelight3A limelight;
 
-    private Pose startPose = new Pose(83, 130, Math.toRadians(90));
-
+    //private Timer timer;
 
     @Override
     public void runOpMode() throws InterruptedException {
-        RobotHardware robot = new RobotHardware(this);
-        PedroPathConfiguration pedroPathConfiguration = new PedroPathConfiguration(this);
-        follower = pedroPathConfiguration.getFollower();
+        robot = new RobotHardware(this);
+        follower = Constants.create(hardwareMap);
+
+        PedroTeleopData.allianceColor = PedroTeleopData.allianceColor == null ? AllianceColor.BLUE :
+                PedroTeleopData.allianceColor;
+
+        pedroPather = new PedroPather(TeamPoses.canonicalColor, PedroTeleopData.allianceColor,
+                PedroPather::FlipRoutineAlliancesOnOppositeSides);
+        pedroMotion = new PedroMotion(follower);
+
+        startingLocation = StartingLocation.BACK;
+        startPose = TeamPoses.startBackPose;
 
         initSetup();
-        pedroPather = new PedroPather(org.lhssa.ftc.teamcode.pedroPathing.AllianceColor.BLUE, allianceColor,
-                PedroPather::FlipRoutineAlliancesOnOppositeSides);
-        pedroMotion =new PedroMotion(follower);
+
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.pipelineSwitch(PedroTeleopData.allianceColor == AllianceColor.BLUE ? 0 : 1);
+        limelight.setPollRateHz(100);
+        limelight.start();
+        startPose = (startingLocation == StartingLocation.BACK)
+                ? TeamPoses.startBackPose : TeamPoses.startFrontPose;
 
         follower.setPose(startPose);
         telemetry.addLine("Starting Pose:");
         telemetry.addData("x", startPose.x());
         telemetry.addData("y", startPose.y());
         telemetry.addData("heading", Math.toDegrees(startPose.heading()));
-        telemetry.addData("SpinTake", robot.getIsSpinTakeRunning() ? "Running" : "Stopped");
+        telemetry.addData("SpinTake", "OFF");
         telemetry.update();
 
 //        blueDrive(startPose);
 
         while (opModeIsActive()) {
             follower.update();
+            telemetry.update();
             performAction();
+
+            telemetry.addData("Current Pose", follower.pose().toString());
         }
+
+        limelight.stop();
     }
 
     private void performAction() {
         PedroPathData path;
+        LLResult result = this.limelight.getLatestResult();
+
         switch (currentStep) {
-            case 0:
-                path = pedroPather.pathBetween(startPose, new Pose(135, 115, Math.toRadians(-90)));
+            case 0: // Shoot initial supply of pollen.
+                if (result != null && result.isValid() && result.getStaleness() < 100) {
+                    robot.runShooter(0);
+                    robot.runShooter(1);
+                    robot.toggleBlocker(0);
+                    robot.toggleBlocker(1);
+
+                    sleep(3000);
+
+                    robot.stopShooter(0);
+                    robot.stopShooter(1);
+                    robot.toggleBlocker(0);
+                    robot.toggleBlocker(1);
+
+                    currentStep++;
+                }
+
+                break;
+
+            case 1: // pickup part A
+                path = pedroPather.pathBetween(startPose, TeamPoses.alignForPickup, HeadingInterpolationType.CONSTANT);
                 pedroMotion.goPath(path);
                 if (pedroMotion.isPathComplete()) {
                     currentStep++;
                 }
+
                 break;
-            case 1:
-                //stuff here
+
+            case 2: // pickup part B
+                path = pedroPather.pathBetween(TeamPoses.alignForPickup, TeamPoses.pollenPickUp, HeadingInterpolationType.CONSTANT);
+                pedroMotion.goPath(path);
+
+                robot.startSpinTake();
+
+                if (pedroMotion.isPathComplete()) {
+                    currentStep++;
+
+                    sleep(5000);
+                    robot.stopSpinTake();
+                }
+
+                break;
+
+            case 3: // go back to shoot part A
+                path = pedroPather.pathBetween(TeamPoses.pollenPickUp, startPose);
+                pedroMotion.goPath(path);
+
+                if (pedroMotion.isPathComplete()) {
+                    currentStep++;
+
+                    if (result != null && result.isValid() && result.getStaleness() < 100) {
+                        robot.runShooter(0);
+                        robot.runShooter(1);
+                        robot.toggleBlocker(0);
+                        robot.toggleBlocker(1);
+
+                        sleep(3000);
+
+                        robot.stopShooter(0);
+                        robot.stopShooter(1);
+                        robot.toggleBlocker(0);
+                        robot.toggleBlocker(1);
+                    }
+                }
+
+                break;
+
+            case 4: // go back to park
+                path = pedroPather.pathBetween(startPose, TeamPoses.parkZone);
+                pedroMotion.goPath(path);
+                if (pedroMotion.isPathComplete()) {
+                    currentStep++;
+                }
+
                 break;
         }
     }
 
     private void initSetup() {
         while (opModeInInit()) {
-            telemetry.addLine("Press Right Bumper to toggle between Red and Blue alliance.");
-            telemetry.addData(allianceColor.toString(), " currently selected");
+            telemetry.addData("Alliance (toggle w/ RB)", PedroTeleopData.allianceColor.toString());
+            telemetry.addData("Start (toggle w/ LB)", startingLocation.toString());
             telemetry.update();
-            allianceColor = AllianceColor.INSTANCE.toggleColor(gamepad1.rightBumperWasPressed(), allianceColor);
+            PedroTeleopData.allianceColor = AllianceColor.INSTANCE.toggleColor(gamepad1.rightBumperWasPressed(), PedroTeleopData.allianceColor);
+            startingLocation = startingLocation.toggleLocation(gamepad1.leftBumperWasPressed());
         }
     }
-
-    private void blueDrive(Pose startPose) {
-        // TODO Go to pollen pick up
-
-        Pose alignForPickup = new Pose(135, 115, Math.toRadians(-90));
-        Pose pollenPickUp = new Pose(135, 135, Math.toRadians(90));
-
-        follower.follow(Paths.line(startPose, alignForPickup).linear(startPose, alignForPickup));
-        follower.follow(Paths.line(alignForPickup, pollenPickUp).reverseTangent());
-
-
-        // TODO go to park
-        Pose alignForPark = new Pose(115, 97);
-        Pose park = new Pose(130, 46);
-
-        follower.follow(Paths.line(pollenPickUp /*change to shootArea later*/, alignForPark).tangent());
-        follower.follow(Paths.line(alignForPark, park).tangent());
-    }
-    private void blueDrive2(Pose startPose) {
-        Pose parkZone = new Pose(135, 36, Math.PI * 3 / 2);
-        follower.follow(Paths.line(startPose, parkZone).linear(startPose,parkZone));
-    }
-    private void redDrive2(Pose startPose){
-        Pose parkZone = new Pose(6, 105, Math.PI * 3 / 2);
-        follower.follow(Paths.line(startPose, parkZone).linear(startPose,parkZone));
-
-    }
-    
-    private void redDrive(Pose startPose) {
-        //To goto pollen do pick up
-        Pose redAlignForPickup = new Pose(56, 36, -Math.PI / 2);
-       Pose redPollenPickUp = new Pose(8, 8, 0);
-
-
-       follower.follow(Paths.line(startPose, redAlignForPickup).linear(startPose, redAlignForPickup));
-       follower.follow(Paths.line(redAlignForPickup, redPollenPickUp).reverseTangent());
-
-
-       // TODO go to park
-       Pose redAlignForPark = new Pose(22, 49);
-       Pose park2 = new Pose(6, 100);
-
-       follower.follow(Paths.line(redPollenPickUp /*change to shootArea later*/, redAlignForPark).tangent());
-       follower.follow(Paths.line(redAlignForPark, park2).tangent());
-   }
-
-    }
-
+}
